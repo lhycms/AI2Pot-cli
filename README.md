@@ -57,6 +57,7 @@ The following menu will be shown:
  11)  Convert Dataset                12)  Standardize ExtXYZ
  13)  Analyse Dataset                14)  MTP Active Learning
  15)  AI2Pot-active Plugin
+ 16)  TorchSim Batch MD
  ========================= Potential Training Input =========================
  21)  MTP Training Input             22)  NEP Training Input
  23)  NNMTP Training Input           24)  ZBL Input
@@ -75,6 +76,15 @@ The following menu will be shown:
 Users can select a task by entering the corresponding number.
 
 Option `15) AI2Pot-active Plugin` delegates to the optional AI2Pot-active package. Install it with `pip install -e /path/to/AI2Pot-active`, or point `AI2POT_ACTIVE_SOURCE` at its source directory. All outputs of the 15) workflow are written to `./initial_training_set/` in the current directory.
+
+Option `16) TorchSim Batch MD` opens a sub-menu for MACE + torch-sim input files: `161) Pre-Relax Input` writes `torchsim_relax.jsonc` (variable-cell relaxation via `ts.optimize`, reading the 15) structure set by default) and `162) Batch MD Input` writes `torchsim_md.jsonc` (ensemble, timestep and trajectory settings, reading `./relaxed_structures` by default). The two batched runs are launched from the command line:
+
+```shell
+ai2pot-cli torchsim-relax --input torchsim_relax.jsonc
+ai2pot-cli torchsim-md --input torchsim_md.jsonc
+```
+
+Both input files accept a `batch_size` entry (0 = pass every structure to torch-sim at once; a positive value splits the set into sequential batches). The pre-relax `cell_filter` can be `frechet` (full cell), `in_plane` (2D: in-plane lattice only, c axis fixed; runs serially with ASE's masked Frechet filter), or `none` (fixed cell, atomic positions only). Install the engine with `pip install torch-sim-atomistic` (plus `mace-torch` for the model).
 
 ### 2. Command-line mode
 
