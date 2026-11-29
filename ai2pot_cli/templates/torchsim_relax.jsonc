@@ -1,0 +1,67 @@
+{
+    "Model": {
+        // ==========================================================
+        //  Essential parameters
+        // ==========================================================
+
+        // MACE model name loaded by mace_mp, e.g. "small" (MACE-MP-0)
+        // or "medium-mpa-0" (MACE-MPA-0). Weights must be cached locally.
+        "model": "small",
+
+        // Torch device: "auto", "cuda" or "cpu".
+        // "auto" selects cuda when available, otherwise cpu.
+        "device": "auto",
+
+
+        // ==========================================================
+        //  Advanced parameters
+        // ==========================================================
+
+        // Torch floating-point precision: "float32" or "float64".
+        "dtype": "float32"
+    },
+
+    "Input": {
+        // Structure set to relax: one .xyz file or a directory
+        // (all .xyz files under it are scanned recursively).
+        "structures_path": "./initial_training_set",
+
+        // Maximum number of structures per batch; 0 = all structures at once.
+        // Ignored when cell_filter = "in_plane" (ASE runs one structure at a time).
+        "batch_size": 0
+    },
+
+    "Relax": {
+        // ==========================================================
+        //  Essential parameters
+        // ==========================================================
+
+        // Optimizer: "fire", "lbfgs" or "bfgs".
+        "optimizer": "fire",
+
+        // Cell filter: "frechet" relaxes the cell together with the atoms,
+        // "in_plane" relaxes only the in-plane lattice with the c axis fixed
+        // (for 2D structures with the vacuum along z),
+        // "none" keeps the cell fixed (atomic positions only).
+        "cell_filter": "frechet",
+
+        // Maximum number of optimizer steps per structure.
+        "max_steps": 500,
+
+
+        // ==========================================================
+        //  Advanced parameters
+        // ==========================================================
+
+        // Force convergence threshold in eV/Angstrom.
+        "force_tol": 0.02
+    },
+
+    "Output": {
+        // Directory for the relaxed structures and the run log.
+        "output_dir": "./relaxed_structures",
+
+        // Relaxed structures written as extxyz.
+        "relaxed_file": "relaxed_structures.xyz"
+    }
+}

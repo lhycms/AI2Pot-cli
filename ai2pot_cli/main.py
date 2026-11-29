@@ -30,6 +30,7 @@ MAIN_SECTIONS = [
         (13, "Analyse Dataset"),
         (14, "MTP Active Learning"),
         (15, "AI2Pot-active Plugin"),
+        (16, "TorchSim Batch MD"),
     ]),
     ("Potential Training Input", [
         (21, "MTP Training Input"),
@@ -118,6 +119,9 @@ def _interactive_loop():
         elif choice == 15:
             from ai2pot_cli.menus.preprocessing.ai2pot_active_learning import ai2pot_active_learning_menu
             ai2pot_active_learning_menu()
+        elif choice == 16:
+            from ai2pot_cli.menus.preprocessing.torchsim_batch_md import torchsim_batch_md_menu
+            torchsim_batch_md_menu()
 
         # --- Potential Training Input ---
         elif choice == 21:
@@ -273,6 +277,25 @@ def main():
         help="Path to training config (JSON or JSONC, e.g. nep_train.jsonc)",
     )
 
+    # --- torch-sim subcommands ---
+    torchsim_relax_parser = subparsers.add_parser(
+        "torchsim-relax", help="Run batched variable-cell relaxation with MACE + torch-sim")
+    torchsim_relax_parser.add_argument(
+        "--input", "-i",
+        required=True,
+        metavar="CONFIG.jsonc",
+        help="Path to the pre-relax config (e.g. torchsim_relax.jsonc)",
+    )
+
+    torchsim_md_parser = subparsers.add_parser(
+        "torchsim-md", help="Run batched MD with MACE + torch-sim")
+    torchsim_md_parser.add_argument(
+        "--input", "-i",
+        required=True,
+        metavar="CONFIG.jsonc",
+        help="Path to the MD config (e.g. torchsim_md.jsonc)",
+    )
+
     # --- plot subcommand ---
     test_parser = subparsers.add_parser("test", help="Evaluate trained potential")
 
@@ -284,5 +307,11 @@ def main():
     if args.command == "train":
         from ai2pot_cli.train import run_train
         run_train(args.input)
+    elif args.command == "torchsim-relax":
+        from ai2pot_cli.menus.preprocessing.torchsim_batch_md import run_torchsim_relax
+        run_torchsim_relax(args.input)
+    elif args.command == "torchsim-md":
+        from ai2pot_cli.menus.preprocessing.torchsim_batch_md import run_torchsim_batch_md
+        run_torchsim_batch_md(args.input)
     else:
         _interactive_loop()

@@ -1,0 +1,76 @@
+{
+    "Model": {
+        // ==========================================================
+        //  Essential parameters
+        // ==========================================================
+
+        // MACE model name loaded by mace_mp, e.g. "small" (MACE-MP-0)
+        // or "medium-mpa-0" (MACE-MPA-0). Weights must be cached locally.
+        "model": "small",
+
+        // Torch device: "auto", "cuda" or "cpu".
+        // "auto" selects cuda when available, otherwise cpu.
+        "device": "auto",
+
+
+        // ==========================================================
+        //  Advanced parameters
+        // ==========================================================
+
+        // Torch floating-point precision: "float32" or "float64".
+        "dtype": "float32"
+    },
+
+    "Input": {
+        // ==========================================================
+        //  Essential parameters
+        // ==========================================================
+
+        // Structure set to simulate: one .xyz file or a directory
+        // (all .xyz files under it are scanned recursively).
+        "structures_path": "./initial_training_set",
+
+        // Maximum number of structures per batch; 0 = all structures at once.
+        "batch_size": 0
+    },
+
+    "MD": {
+        // ==========================================================
+        //  Essential parameters
+        // ==========================================================
+
+        // Integrator: "nvt_langevin", "nve" or "npt_langevin".
+        "integrator": "nvt_langevin",
+
+        // Number of MD steps.
+        "n_steps": 50,
+
+        // Timestep in ps.
+        "timestep": 0.002,
+
+        // Temperature in K (NVT / NPT only).
+        "temperature": 1000,
+
+
+        // ==========================================================
+        //  Advanced parameters
+        // ==========================================================
+
+        // Pressure in bar (NPT only).
+        "pressure": 1.0,
+
+        // Save one trajectory frame every N steps.
+        "state_frequency": 10
+    },
+
+    "Output": {
+        // Directory for the H5MD trajectories and the merged candidate set.
+        "output_dir": "./md_candidates",
+
+        // Trajectory file format written by torch-sim.
+        "trajectory_format": "h5md",
+
+        // Merged candidate structures written after the run (extxyz).
+        "candidates_file": "md_candidates.xyz"
+    }
+}
