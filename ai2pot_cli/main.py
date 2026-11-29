@@ -29,8 +29,7 @@ MAIN_SECTIONS = [
         (12, "Standardize ExtXYZ"),
         (13, "Analyse Dataset"),
         (14, "MTP Active Learning"),
-        (15, "NEP Active Learning"),
-        (16, "NNMTP Active Learning"),
+        (15, "AI2Pot-active Plugin"),
     ]),
     ("Potential Training Input", [
         (21, "MTP Training Input"),
@@ -117,9 +116,8 @@ def _interactive_loop():
             from ai2pot_cli.menus.preprocessing.mtp_active_learning import mtp_active_learning_menu
             mtp_active_learning_menu()
         elif choice == 15:
-            print(" -> NEP Active Learning (not yet implemented)\n")
-        elif choice == 16:
-            print(" -> NNMTP Active Learning (not yet implemented)\n")
+            from ai2pot_cli.menus.preprocessing.ai2pot_active_learning import ai2pot_active_learning_menu
+            ai2pot_active_learning_menu()
 
         # --- Potential Training Input ---
         elif choice == 21:

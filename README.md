@@ -56,7 +56,7 @@ The following menu will be shown:
  ============================== Preprocessing ===============================
  11)  Convert Dataset                12)  Standardize ExtXYZ
  13)  Analyse Dataset                14)  MTP Active Learning
- 15)  NEP Active Learning            16)  NNMTP Active Learning
+ 15)  AI2Pot-active Plugin
  ========================= Potential Training Input =========================
  21)  MTP Training Input             22)  NEP Training Input
  23)  NNMTP Training Input           24)  ZBL Input
@@ -73,6 +73,8 @@ The following menu will be shown:
 ```
 
 Users can select a task by entering the corresponding number.
+
+Option `15) AI2Pot-active Plugin` delegates to the optional AI2Pot-active package. Install it with `pip install -e /path/to/AI2Pot-active`, or point `AI2POT_ACTIVE_SOURCE` at its source directory. All outputs of the 15) workflow are written to `./initial_training_set/` in the current directory.
 
 ### 2. Command-line mode
 
