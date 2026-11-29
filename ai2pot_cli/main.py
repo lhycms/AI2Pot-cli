@@ -278,15 +278,6 @@ def main():
     )
 
     # --- torch-sim subcommands ---
-    torchsim_relax_parser = subparsers.add_parser(
-        "torchsim-relax", help="Run batched variable-cell relaxation with MACE + torch-sim")
-    torchsim_relax_parser.add_argument(
-        "--input", "-i",
-        required=True,
-        metavar="CONFIG.jsonc",
-        help="Path to the pre-relax config (e.g. torchsim_relax.jsonc)",
-    )
-
     torchsim_md_parser = subparsers.add_parser(
         "torchsim-md", help="Run batched MD with MACE + torch-sim")
     torchsim_md_parser.add_argument(
@@ -307,9 +298,6 @@ def main():
     if args.command == "train":
         from ai2pot_cli.train import run_train
         run_train(args.input)
-    elif args.command == "torchsim-relax":
-        from ai2pot_cli.menus.preprocessing.torchsim_batch_md import run_torchsim_relax
-        run_torchsim_relax(args.input)
     elif args.command == "torchsim-md":
         from ai2pot_cli.menus.preprocessing.torchsim_batch_md import run_torchsim_batch_md
         run_torchsim_batch_md(args.input)

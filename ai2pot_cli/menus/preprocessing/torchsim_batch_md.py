@@ -1,4 +1,4 @@
-"""TorchSim workflows -- generate MACE + torch-sim inputs and run batched relax/MD."""
+"""TorchSim batch MD -- generate the MD input and run MACE + torch-sim MD."""
 
 import json
 import json5
@@ -23,15 +23,10 @@ from ai2pot_cli.menu import (
 )
 from ai2pot_cli.commands import register
 
-DEFAULT_RELAX_INPUT_FILE = "torchsim_relax.jsonc"
 DEFAULT_MD_INPUT_FILE = "torchsim_md.jsonc"
 DEFAULT_STRUCTURES = "./initial_training_set"
-DEFAULT_RELAXED_STRUCTURES = "./relaxed_structures"
+DEFAULT_MD_STRUCTURES = "./relaxed_structures.xyz"
 DEFAULT_MACE_MODEL = "small"
-DEFAULT_OPTIMIZER = "fire"
-DEFAULT_CELL_FILTER = "frechet"
-DEFAULT_MAX_RELAX_STEPS = 500
-DEFAULT_FORCE_TOL = 0.02
 DEFAULT_INTEGRATOR = "nvt_langevin"
 DEFAULT_TIMESTEP = 0.002
 DEFAULT_N_STEPS = 50
@@ -39,7 +34,6 @@ DEFAULT_TEMPERATURE = 1000.0
 DEFAULT_PRESSURE = 1.0
 DEFAULT_STATE_FREQUENCY = 10
 DEFAULT_BATCH_SIZE = 0
-RELAX_OUTPUT_DIR = "relaxed_structures"
 MD_OUTPUT_DIR = "md_candidates"
 
 INSTALL_HINT = "pip install torch-sim-atomistic"
@@ -47,19 +41,20 @@ REQUIRES = "torch, torch-sim-atomistic, mace-torch, ase"
 
 _TEMPLATES_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "templates")
 _MD_TEMPLATE_PATH = os.path.join(_TEMPLATES_DIR, "torchsim_md.jsonc")
-_RELAX_TEMPLATE_PATH = os.path.join(_TEMPLATES_DIR, "torchsim_relax.jsonc")
 
 _MENU_ITEMS = [
-    (161, "Pre-Relax Input", "Generate torchsim_relax.jsonc (variable-cell relaxation)"),
-    (162, "Batch MD Input", "Generate torchsim_md.jsonc for MACE + torch-sim"),
+    (161, "extxyz → POSCAR", "extxyz frames (recursive scan) → ./to_relax_vasp_calculations/0/POSCAR, ..."),
+    (162, "CONTCAR → extxyz", "Collect VASP CONTCAR files → relaxed_structures.xyz"),
+    (163, "Batch MD Input", "Generate torchsim_md.jsonc for MACE + torch-sim"),
 ]
 
-register(161, "ai2pot_cli.menus.preprocessing.torchsim_batch_md", "generate_torchsim_relax_input")
-register(162, "ai2pot_cli.menus.preprocessing.torchsim_batch_md", "generate_torchsim_md_input")
+register(161, "ai2pot_cli.menus.preprocessing.converters.xyz2poscar", "run_xyz2poscar")
+register(162, "ai2pot_cli.menus.preprocessing.converters.contcar2xyz", "run_contcar2xyz")
+register(163, "ai2pot_cli.menus.preprocessing.torchsim_batch_md", "generate_torchsim_md_input")
 
 
 def torchsim_batch_md_menu():
-    """Sub-menu for TorchSim inputs (choice 16)."""
+    """Sub-menu for TorchSim workflows (choice 16)."""
     while True:
         show_numbered_menu("TorchSim Batch MD", _MENU_ITEMS)
         choice = get_choice()
@@ -168,38 +163,6 @@ def _ask_integrator() -> str:
         print_warning("Please enter 1, 2 or 3.")
 
 
-def _ask_relax_cell() -> str:
-    print(" Relax the cell as well?")
-    print("   1)  Yes, variable cell (default)")
-    print("   2)  In-plane only (fix c axis, for 2D)")
-    print("   3)  No, fixed cell")
-    while True:
-        raw = input(" Relax cell [1]: ").strip().lower()
-        if raw in ("", "1", "y", "yes", "frechet"):
-            return "frechet"
-        if raw in ("2", "in_plane", "in-plane", "inplane"):
-            return "in_plane"
-        if raw in ("3", "n", "no", "none"):
-            return "none"
-        print_warning("Please enter 1, 2 or 3.")
-
-
-def _ask_optimizer() -> str:
-    print(" Select optimizer:")
-    print("   1)  FIRE (default)")
-    print("   2)  L-BFGS")
-    print("   3)  BFGS")
-    while True:
-        raw = input(" Optimizer [1]: ").strip().lower()
-        if raw in ("", "1", "fire"):
-            return "fire"
-        if raw in ("2", "lbfgs", "l-bfgs"):
-            return "lbfgs"
-        if raw in ("3", "bfgs"):
-            return "bfgs"
-        print_warning("Please enter 1, 2 or 3.")
-
-
 # ---- Template rendering ----
 
 def _render_template(text: str, literals: dict) -> str:
@@ -215,55 +178,12 @@ def _render_template(text: str, literals: dict) -> str:
     return text
 
 
-# ---- 161) Generate Pre-Relax Input ----
-
-def generate_torchsim_relax_input(output_path: str = DEFAULT_RELAX_INPUT_FILE):
-    """Write torchsim_relax.jsonc from the built-in template with the chosen settings."""
-    model = _ask_mace_model()
-    structures_path = _ask_structures_path()
-    cell_filter = _ask_relax_cell()
-    batch_size = 0 if cell_filter == "in_plane" else _ask_batch_size()
-    optimizer = _ask_optimizer()
-    max_steps = _ask_positive_int(
-        f" Max relaxation steps [default: {DEFAULT_MAX_RELAX_STEPS}]: ",
-        DEFAULT_MAX_RELAX_STEPS)
-    force_tol = _ask_positive_float(
-        f" Force convergence (eV/Angstrom) [default: {DEFAULT_FORCE_TOL:g}]: ",
-        DEFAULT_FORCE_TOL)
-
-    try:
-        with open(_RELAX_TEMPLATE_PATH, "r") as fp:
-            text = fp.read()
-        text = _render_template(text, {
-            "model": json.dumps(model),
-            "structures_path": json.dumps(structures_path),
-            "batch_size": str(batch_size),
-            "optimizer": json.dumps(optimizer),
-            "cell_filter": json.dumps(cell_filter),
-            "max_steps": str(max_steps),
-            "force_tol": f"{force_tol:g}",
-        })
-        with open(output_path, "w") as fp:
-            fp.write(text)
-    except (OSError, ValueError) as exc:
-        print_error(f"Failed to write pre-relax input: {exc}")
-        return
-
-    abs_path = os.path.abspath(output_path)
-    show_generation_success(
-        title="TorchSim Pre-Relax Input Generated Successfully",
-        output_path=abs_path,
-        next_command=f"ai2pot-cli torchsim-relax --input {abs_path}",
-    )
-    sys.exit(0)
-
-
-# ---- 162) Generate Batch MD Input ----
+# ---- 163) Generate Batch MD Input ----
 
 def generate_torchsim_md_input(output_path: str = DEFAULT_MD_INPUT_FILE):
     """Write torchsim_md.jsonc from the built-in template with the chosen MD settings."""
     model = _ask_mace_model()
-    structures_path = _ask_structures_path(DEFAULT_RELAXED_STRUCTURES)
+    structures_path = _ask_structures_path(DEFAULT_MD_STRUCTURES)
     batch_size = _ask_batch_size()
     integrator = _ask_integrator()
 
@@ -349,24 +269,6 @@ def _build_mace_model(model_cfg: dict, device):
     return MaceModel(model=raw_model, device=device, dtype=_resolve_dtype(model_cfg))
 
 
-def _build_mace_ase_calculator(model_cfg: dict, device):
-    from mace.calculators.foundations_models import mace_mp
-
-    dtype = "float64" if str(model_cfg.get("dtype", "float32")).lower() == "float64" else "float32"
-    return mace_mp(
-        model=str(model_cfg.get("model", DEFAULT_MACE_MODEL)),
-        device=str(device),
-        default_dtype=dtype,
-    )
-
-
-def _resolve_optimizer(ts, name: str):
-    key = str(name).lower()
-    if key not in ("fire", "lbfgs", "bfgs"):
-        raise ValueError(f"Unsupported optimizer: {name}")
-    return getattr(ts.Optimizer, key)
-
-
 def _resolve_integrator(ts, name: str):
     key = str(name).lower()
     if key not in ("nvt_langevin", "nve", "npt_langevin"):
@@ -427,173 +329,6 @@ def _iter_batches(items, batch_size: int):
         return
     for start in range(0, len(items), batch_size):
         yield items[start:start + batch_size]
-
-
-# ---- Batched pre-relaxation ----
-
-def _run_relax(ts, model, structures: List[Atoms], relax_cfg: dict) -> List[Atoms]:
-    optimizer = _resolve_optimizer(ts, relax_cfg.get("optimizer", DEFAULT_OPTIMIZER))
-    max_steps = int(relax_cfg.get("max_steps", DEFAULT_MAX_RELAX_STEPS))
-    force_tol = float(relax_cfg.get("force_tol", DEFAULT_FORCE_TOL))
-    cell_filter_name = str(relax_cfg.get("cell_filter", DEFAULT_CELL_FILTER)).lower()
-
-    kwargs = dict(system=structures, model=model, optimizer=optimizer,
-                  max_steps=max_steps, pbar=True)
-    if cell_filter_name not in ("none", "null", ""):
-        cell_filter = getattr(ts.CellFilter, cell_filter_name, None)
-        if cell_filter is not None:
-            kwargs["init_kwargs"] = {"cell_filter": cell_filter}
-        else:
-            print_warning(
-                f"Cell filter '{cell_filter_name}' is not available; keeping the cell fixed.")
-    if hasattr(ts, "generate_force_convergence_fn"):
-        kwargs["convergence_fn"] = ts.generate_force_convergence_fn(force_tol=force_tol)
-
-    result = ts.optimize(**kwargs)
-    relaxed = result.to_atoms() if hasattr(result, "to_atoms") else result
-    if isinstance(relaxed, Atoms):
-        relaxed = [relaxed]
-    return list(relaxed)
-
-
-def _run_relax_in_plane(model_cfg: dict, structures: List[Atoms],
-                        relax_cfg: dict, device) -> List[Atoms]:
-    """Relax atomic positions and the in-plane lattice; the c axis stays fixed."""
-    from ase.calculators.singlepoint import SinglePointCalculator
-    from ase.filters import FrechetCellFilter
-    from ase.optimize import BFGS, FIRE, LBFGS
-    from tqdm import tqdm
-
-    optimizer_name = str(relax_cfg.get("optimizer", DEFAULT_OPTIMIZER)).lower()
-    optimizer_cls = {"fire": FIRE, "bfgs": BFGS, "lbfgs": LBFGS}.get(optimizer_name)
-    if optimizer_cls is None:
-        raise ValueError(f"Unsupported optimizer: {optimizer_name}")
-    max_steps = int(relax_cfg.get("max_steps", DEFAULT_MAX_RELAX_STEPS))
-    force_tol = float(relax_cfg.get("force_tol", DEFAULT_FORCE_TOL))
-
-    calculator = _build_mace_ase_calculator(model_cfg, device)
-    # Voigt mask (xx, yy, zz, yz, xz, xy): in-plane strain free, c axis fixed.
-    mask = (1, 1, 0, 0, 0, 1)
-
-    relaxed: List[Atoms] = []
-    pbar = tqdm(total=len(structures), desc=" Relaxing", unit="struct")
-    try:
-        for atoms in structures:
-            work = atoms.copy()
-            work.calc = calculator
-            filtered = FrechetCellFilter(work, mask=mask)
-            optimizer = optimizer_cls(filtered, logfile=None)
-            optimizer.run(fmax=force_tol, steps=max_steps)
-
-            results = {key: calculator.results[key]
-                       for key in ("energy", "forces", "stress")
-                       if key in calculator.results}
-            work.calc = SinglePointCalculator(work, **results)
-            relaxed.append(work)
-            pbar.update(1)
-    finally:
-        pbar.close()
-    return relaxed
-
-
-def run_torchsim_relax(input_path: str):
-    """Run batched variable-cell relaxation from a torchsim_relax.jsonc file."""
-    ts = _ensure_torchsim()
-    if ts is None:
-        return
-
-    config = _load_config(input_path)
-    if config is None:
-        return
-
-    model_cfg = config.get("Model") or {}
-    input_cfg = config.get("Input") or {}
-    relax_cfg = config.get("Relax") or {}
-    output_cfg = config.get("Output") or {}
-
-    structures_path = str(input_cfg.get("structures_path", DEFAULT_STRUCTURES))
-    batch_size = int(input_cfg.get("batch_size") or 0)
-    files = _scan_structure_files(structures_path)
-    if files is None:
-        return
-    structures = _read_structures(files)
-    if structures is None:
-        return
-    n_batches = _count_batches(len(structures), batch_size)
-
-    try:
-        device = _resolve_device(model_cfg)
-    except ImportError as exc:
-        print_error(f"Missing dependency: {exc}")
-        print_kv("Requires", REQUIRES)
-        return
-
-    output_dir = os.path.abspath(os.path.expanduser(
-        str(output_cfg.get("output_dir", f"./{RELAX_OUTPUT_DIR}"))))
-    output_path = _resolve_output_path(
-        output_dir, output_cfg.get("relaxed_file") or "relaxed_structures.xyz")
-
-    optimizer_name = str(relax_cfg.get("optimizer", DEFAULT_OPTIMIZER)).lower()
-    cell_filter_name = str(relax_cfg.get("cell_filter", DEFAULT_CELL_FILTER)).lower()
-    in_plane = cell_filter_name == "in_plane"
-    cell_filter_display = "in_plane (c fixed)" if in_plane else cell_filter_name
-
-    print_section("Running TorchSim Pre-Relax")
-    print_kv("Input File", os.path.abspath(input_path))
-    print_kv("MACE Model", str(model_cfg.get("model", DEFAULT_MACE_MODEL)))
-    print_kv("Structures Path", structures_path)
-    print_kv("Input Files", str(len(files)))
-    print_kv("Structures", str(len(structures)))
-    if in_plane:
-        print_kv("Batch Size", "serial (ASE)")
-    else:
-        print_kv("Batch Size", "all" if batch_size <= 0 else str(batch_size))
-        print_kv("Batches", str(n_batches))
-    print_kv("Optimizer", optimizer_name)
-    print_kv("Cell Filter", cell_filter_display)
-    print_kv("Max Steps", str(relax_cfg.get("max_steps", DEFAULT_MAX_RELAX_STEPS)))
-    print_kv("Force Tol", f"{float(relax_cfg.get('force_tol', DEFAULT_FORCE_TOL)):g} eV/A")
-    print_kv("Device", str(device))
-    print_kv("Output Dir", output_dir)
-    print_sep()
-
-    try:
-        relaxed: List[Atoms] = []
-        if in_plane:
-            relaxed = _run_relax_in_plane(model_cfg, structures, relax_cfg, device)
-        else:
-            model = _build_mace_model(model_cfg, device)
-            for chunk in _iter_batches(structures, batch_size):
-                relaxed.extend(_run_relax(ts, model, chunk, relax_cfg))
-    except ImportError as exc:
-        print_error(f"Missing dependency: {exc}")
-        print_kv("Requires", REQUIRES)
-        return
-    except Exception as exc:
-        print_error(str(exc))
-        return
-
-    try:
-        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-        ase_write(output_path, relaxed, format="extxyz")
-    except Exception as exc:
-        print_error(f"Failed to write relaxed structures: {exc}")
-        return
-
-    print_section("Relaxed Structures Generated Successfully")
-    print_kv("Output File", os.path.abspath(output_path))
-    print_kv("Structures", str(len(relaxed)))
-    if in_plane:
-        print_kv("Batch Size", "serial (ASE)")
-    else:
-        print_kv("Batch Size", "all" if batch_size <= 0 else str(batch_size))
-        print_kv("Batches", str(n_batches))
-    print_kv("Optimizer", optimizer_name)
-    print_kv("Cell Filter", cell_filter_display)
-    print_kv("Force Tol", f"{float(relax_cfg.get('force_tol', DEFAULT_FORCE_TOL)):g} eV/A")
-    print_kv("Max Steps", str(relax_cfg.get("max_steps", DEFAULT_MAX_RELAX_STEPS)))
-    print_sep()
-    print()
 
 
 # ---- Batched MD ----
@@ -672,7 +407,7 @@ def run_torchsim_batch_md(input_path: str):
     md_cfg = config.get("MD") or {}
     output_cfg = config.get("Output") or {}
 
-    structures_path = str(input_cfg.get("structures_path", DEFAULT_RELAXED_STRUCTURES))
+    structures_path = str(input_cfg.get("structures_path", DEFAULT_STRUCTURES))
     batch_size = int(input_cfg.get("batch_size") or 0)
     files = _scan_structure_files(structures_path)
     if files is None:
