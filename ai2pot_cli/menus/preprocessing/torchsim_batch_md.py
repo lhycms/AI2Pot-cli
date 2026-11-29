@@ -43,7 +43,7 @@ _TEMPLATES_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "templates"
 _MD_TEMPLATE_PATH = os.path.join(_TEMPLATES_DIR, "torchsim_md.jsonc")
 
 _MENU_ITEMS = [
-    (161, "extxyz → POSCAR", "extxyz frames (recursive scan) → ./to_relax_vasp_calculations/0/POSCAR, ..."),
+    (161, "extxyz → POSCAR", "one extxyz file's frames → ./to_relax_vasp_calculations/0/POSCAR, ..."),
     (162, "CONTCAR → extxyz", "Collect VASP CONTCAR files → relaxed_structures.xyz"),
     (163, "Batch MD Input", "Generate torchsim_md.jsonc for MACE + torch-sim"),
 ]
