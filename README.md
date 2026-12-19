@@ -114,9 +114,16 @@ Set `Trainer.train_speedup.use_fast_trainer` to `true` in MTP, NEP or NNMTP
 training inputs. Requires an AI2Pot installation providing
 `FastTrainer.with_lightning_io`. A single GPU with TT, CUDA Graph,
 fused AdamW and GPU data caching uses the fast training loop.
-Other configurations use the normal Lightning loop. Validation, CSV logging,
-best-three and last checkpoints, and epoch-boundary resume are shared.
-The default remains Lightning.
+If a required option is disabled or the installed AI2Pot lacks the integration,
+the CLI warns and uses Lightning. The default remains Lightning.
+
+Use the same `ai2pot-cli train -i mtp_train.jsonc` command for both loops.
+Both write `hparams.yaml`, `metrics.csv`, the best three checkpoints by
+training loss and `checkpoints/last.ckpt` under
+`<save_dir>/lightning_logs/version_N/`. To switch loops at an epoch boundary,
+set `Resume.resume_ckpt` to the last checkpoint, keep the same `save_dir`,
+increase `Trainer.max_epochs` and toggle `use_fast_trainer`. Progress bars
+may update less often with FastTrainer. Expect small floating-point differences.
 
 ## License
 

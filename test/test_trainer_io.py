@@ -3,10 +3,21 @@ import csv
 import json
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 import json5
 import torch
-from ai2pot_cli.train import run_train
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ai2pot_cli.main import main as cli_main
+from ai2pot.trainer import FastTrainer
+
+
+def run_checked(path, fast):
+    factory = FastTrainer.with_lightning_io
+    with patch.object(FastTrainer, "with_lightning_io", wraps=factory) as build:
+        with patch.object(sys, "argv", ["ai2pot-cli", "train", "-i", str(path)]):
+            cli_main()
+        assert build.call_count == int(fast), (path, build.call_count)
 
 
 def rows(folder):
@@ -16,7 +27,7 @@ def rows(folder):
 
 def compare(a, b):
     x, y = rows(a), rows(b)
-    assert len(x) == len(y), (len(x), len(y))
+    assert x and len(x) == len(y), (len(x), len(y))
     assert (a/"hparams.yaml").read_bytes() == (b/"hparams.yaml").read_bytes()
     for l, r in zip(x, y):
         assert l.keys() == r.keys()
@@ -47,8 +58,11 @@ def main(source, root):
             out.write(count)
             for _ in range(int(count)+1):
                 out.write(src.readline())
+    valid = root/"valid.xyz"
+    valid.write_bytes((root/"small.xyz").read_bytes())
+    templates = Path(__file__).resolve().parents[1]/"ai2pot_cli"/"templates"
     for model in ("mtp","nep","nnmtp"):
-        tpl = Path(__file__).resolve().parents[1]/"ai2pot_cli"/"templates"/f"{model}_train.jsonc"
+        tpl = templates/f"{model}_train.jsonc"
         cfg = json5.loads(tpl.read_text())
         cfg["Dataset"].update(batch_size=4, trainset_path=str(root/"small.xyz"),
                               validset_path=str(root/"small.xyz"),
@@ -74,8 +88,35 @@ def main(source, root):
                                      lr_restart=.001 if epoch==5 else None)
                 path = root/f"{model}-{i}-{epoch}.jsonc"
                 path.write_text(json.dumps(cfg))
-                run_train(str(path))
+                run_checked(path, fast)
             compare(*dirs)
+            assert len(list((dirs[0]/"checkpoints").glob("*.ckpt"))) == 4
+
+    # Exercise non-default MTP options through the same JSONC parser.
+    from ai2pot.data import ExtxyzDataset
+    tpl = templates/"mtp_train.jsonc"
+    cfg = json5.loads(tpl.read_text())
+    types = ExtxyzDataset.get_type_map(filename=str(root/"small.xyz"))[::-1]
+    zbl = root/"zbl.in"
+    zbl.write_text(f"{types[0]}-{types[0]} 0.18 0.51 0.28 0.03 3.2 0.94 0.4 0.2\n")
+    cfg["Model"].update(type_map=types, zbl_in_path=str(zbl), fit_virial=False,
+                        lr_start=.002, lr_end=.0002, e_wgt_start=1.5, f_wgt_end=.2)
+    cfg["Dataset"].update(batch_size=5, sort=True, torch_float_dtype="float64",
+                          trainset_path=str(root/"small.xyz"), validset_path=str(valid),
+                          testset_path=str(valid), predict_path=str(valid))
+    cfg["Trainer"].update(max_epochs=2, devices=[0], seed=123, num_threads=4,
+                          enable_progress_bar=True, enable_descriptor_norm=False,
+                          enable_energy_shift=True, limit_val_batches=1, log_every_n_steps=1)
+    dirs = []
+    for fast in (False, True):
+        base = root/f"custom-{fast}"
+        dirs.append(base/"lightning_logs"/"version_0")
+        cfg["Trainer"]["save_dir"] = str(base)
+        cfg["Trainer"]["train_speedup"]["use_fast_trainer"] = fast
+        path = root/f"custom-{fast}.jsonc"
+        path.write_text(json.dumps(cfg))
+        run_checked(path, fast)
+    compare(*dirs)
 
 
 if __name__ == "__main__":

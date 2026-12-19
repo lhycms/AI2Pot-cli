@@ -278,6 +278,7 @@ def run_train(config_path: str) -> None:
     torch.set_num_threads(num_threads)
 
     dtype: torch.dtype = _get_dtype(dataset_cfg.get("torch_float_dtype", "float32"))
+    trainset_path = dataset_cfg["trainset_path"]
 
     # --- Detect model type ---
     if "mtp_level" in model_cfg and "num_neurons" in model_cfg:

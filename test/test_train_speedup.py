@@ -1,6 +1,7 @@
 """Check CLI speedup settings without launching a Trainer."""
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,7 +9,9 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ai2pot_cli.train import _fast_device, _ResumeAdamWCallback, _datamodule_class, _speedup_kwargs
+from ai2pot_cli.train import (
+    _fast_device, _ResumeAdamWCallback, _datamodule_class, _speedup_kwargs, _trainer_factory,
+)
 
 
 class CurrentModel:
@@ -71,6 +74,17 @@ class TrainSpeedupTest(unittest.TestCase):
         self.assertEqual(_speedup_kwargs(cfg, CurrentModel),
                          dict(use_tt=True, use_cuda_graph=True, fused_optimizer=False))
         self.assertEqual(_speedup_kwargs(cfg, TTOnlyModel), dict(use_tt=True))
+
+    def test_fast_trainer_fallback(self):
+        from lightning import Trainer
+        from ai2pot.data import ExtxyzDataModule, ExtxyzUsettDataModule
+
+        options = dict(use_tt=True, use_cuda_graph=True, fused_optimizer=True)
+        self.assertIs(_trainer_factory(0, ExtxyzDataModule, options), Trainer)
+        self.assertIs(_trainer_factory(0, ExtxyzUsettDataModule, {"use_tt": True}), Trainer)
+        for api in (None, SimpleNamespace(FastTrainer=object)):
+            with patch.dict(sys.modules, {"ai2pot.trainer": api}):
+                self.assertIs(_trainer_factory(0, ExtxyzUsettDataModule, options), Trainer)
 
     def test_fast_trainer(self):
         self.assertIsNone(_fast_device({}, {}))
