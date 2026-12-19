@@ -41,7 +41,7 @@ The following menu will be shown:
 ```shell
  +--------------------------------------------------------------------------+
  |                       AI2Pot-cli Standard Edition                        |
- |                           Version 1.2.2                                  |
+ |                           Version 1.3.1                                  |
  |                                                                          |
  |                Official Command Line Interface for AI2Pot                |
  |                                                                          |
@@ -56,8 +56,7 @@ The following menu will be shown:
  ============================== Preprocessing ===============================
  11)  Convert Dataset                12)  Standardize ExtXYZ
  13)  Analyse Dataset                14)  MTP Active Learning
- 15)  AI2Pot-active Plugin
- 16)  TorchSim Batch MD
+ 15)  AI2Pot-active Plugin           16)  TorchSim Batch MD
  ========================= Potential Training Input =========================
  21)  MTP Training Input             22)  NEP Training Input
  23)  NNMTP Training Input           24)  ZBL Input
