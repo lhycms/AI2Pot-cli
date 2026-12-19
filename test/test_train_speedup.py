@@ -8,7 +8,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ai2pot_cli.train import _ResumeAdamWCallback, _datamodule_class, _speedup_kwargs
+from ai2pot_cli.train import _fast_device, _ResumeAdamWCallback, _datamodule_class, _speedup_kwargs
 
 
 class CurrentModel:
@@ -71,6 +71,22 @@ class TrainSpeedupTest(unittest.TestCase):
         self.assertEqual(_speedup_kwargs(cfg, CurrentModel),
                          dict(use_tt=True, use_cuda_graph=True, fused_optimizer=False))
         self.assertEqual(_speedup_kwargs(cfg, TTOnlyModel), dict(use_tt=True))
+
+    def test_fast_trainer(self):
+        self.assertIsNone(_fast_device({}, {}))
+        opts = dict(use_fast_trainer=True)
+        cfg = dict(accelerator="gpu", train_speedup=opts, devices=[2])
+        data = dict(train_speedup=dict(use_tt=True))
+        self.assertEqual(_fast_device(cfg, data), 2)
+        self.assertEqual(_fast_device(dict(cfg, limit_val_batches=1), data), 2)
+        for override in (dict(accelerator="cpu"), dict(devices=2)):
+            self.assertIsNone(_fast_device({**cfg, **override}, data))
+        self.assertIsNone(_fast_device(cfg, {}))
+        for key in ("use_tt", "use_cuda_graph", "use_fused_adamw"):
+            self.assertIsNone(_fast_device(dict(cfg, train_speedup={**opts, key: False}), data))
+        opts["use_fast_trainer"] = "true"
+        with self.assertRaises(ValueError):
+            _fast_device(cfg, data)
 
     def test_graph_dependencies(self):
         cfg = {"accelerator": "gpu", "train_speedup": {}, "devices": [0, 1]}

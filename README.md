@@ -108,9 +108,18 @@ to cache the full dataset and neighbor lists on each GPU. Set it to `false`
 when memory is limited. CPU runs and configs without this option use
 `ExtxyzDataModule`.
 
+### FastTrainer
+
+Set `Trainer.train_speedup.use_fast_trainer` to `true` in MTP, NEP or NNMTP
+training inputs. Requires an AI2Pot installation providing
+`FastTrainer.with_lightning_io`. A single GPU with TT, CUDA Graph,
+fused AdamW and GPU data caching uses the fast training loop.
+Other configurations use the normal Lightning loop. Validation, CSV logging,
+best-three and last checkpoints, and epoch-boundary resume are shared.
+The default remains Lightning.
+
 ## License
 
 AI2Pot-cli is released under the GNU General Public License v3.0.
 
 See the `LICENSE` file for details.
-

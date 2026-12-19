@@ -1,6 +1,8 @@
 """Training module -- reads a JSON/JSONC config and runs NEP, MTP, or NNMTP training."""
 
+import csv
 import inspect
+import tempfile
 import json5
 import os
 import re
@@ -24,6 +26,42 @@ from ai2pot_cli.zbl_in import format_type_map, load_zbl_in
 
 class _ResumeAdamWCallback(L.Callback):
     """Apply the current run's AdamW mode after Lightning restores optimizer state."""
+
+    def on_fit_start(self, trainer, pl_module):
+        # Pre-integration FastTrainer saved full optimizer/scheduler state,
+        # but had no Lightning loop counters or ModelCheckpoint history.
+        saved = trainer._checkpoint_connector._loaded_checkpoint
+        if not saved or "fast_rng" not in saved or "loops" in saved:
+            return
+        epochs, steps = saved["epoch"] + 1, saved["global_step"]
+        batches = len(trainer.datamodule.train_dataloader())
+        if epochs * batches != steps:
+            raise ValueError("Old FastTrainer checkpoint needs the original steps per epoch")
+        loop = trainer.fit_loop.state_dict()
+        for progress in loop["epoch_progress"].values():
+            progress.update(ready=epochs, started=epochs, processed=epochs, completed=epochs-1)
+        loop["epoch_loop.state_dict"]["_batches_that_stepped"] = steps
+        opt = loop["epoch_loop.automatic_optimization.optim_progress"]["optimizer"]
+        batch = loop["epoch_loop.batch_progress"]
+        batch["is_last_batch"] = True
+        for progress in (batch, loop["epoch_loop.scheduler_progress"], opt["step"], opt["zero_grad"]):
+            for key, count in (("current", batches), ("total", steps)):
+                progress[key] = dict.fromkeys(progress[key], count)
+        saved["loops"] = {"fit_loop": loop}
+        callback = trainer.checkpoint_callback
+        if callback and trainer.ckpt_path:
+            last = os.path.join(callback.dirpath, "last.ckpt")
+            if os.path.realpath(trainer.ckpt_path) == os.path.realpath(last):
+                callback.last_model_path = last
+        saved["optimizer_states"][0]["param_groups"][0]["capturable"] = False
+        # Older extended runs stored the standalone cosine scheduler.
+        schedule = saved["lr_schedulers"][0]
+        if "_schedulers" not in schedule:
+            wrapper = trainer.lr_scheduler_configs[0].scheduler.state_dict()
+            wrapper.update(last_epoch=steps, _last_lr=schedule["_last_lr"])
+            wrapper["_schedulers"][-1] = schedule
+            saved["lr_schedulers"][0] = wrapper
+        print_warning("Imported legacy FastTrainer state. Starting Lightning sampler and best-model history.")
 
     def on_train_start(self, trainer, pl_module):
         for optimizer in trainer.optimizers:
@@ -160,6 +198,71 @@ def _datamodule_class(trainer_cfg: Dict[str, Any], dataset_cfg: Dict[str, Any]) 
     return data.ExtxyzUsettDataModule
 
 
+def _fast_device(trainer_cfg, dataset_cfg):
+    options = trainer_cfg.get("train_speedup", {})
+    if not isinstance(options, dict):
+        raise ValueError("Trainer.train_speedup must be an object")
+    enabled = options.get("use_fast_trainer", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("Trainer.train_speedup.use_fast_trainer must be a boolean")
+    if not enabled:
+        return None
+    devices = trainer_cfg.get("devices", 1)
+    if (type(devices) is int and devices == 1) or devices == "1":
+        devices = [0]
+    if (trainer_cfg.get("accelerator") != "gpu" or not isinstance(devices, list)
+            or len(devices) != 1 or type(devices[0]) is not int or devices[0] < 0):
+        print_warning("Using Lightning for this device configuration. FastTrainer requires one explicit GPU.")
+        return None
+    for key in ("use_tt", "use_cuda_graph", "use_fused_adamw"):
+        if options.get(key, True) is not True:
+            print_warning(f"Using Lightning because Trainer.train_speedup.{key} is disabled.")
+            return None
+    cache = dataset_cfg.get("train_speedup", {})
+    if not isinstance(cache, dict) or cache.get("use_tt") is not True:
+        print_warning("Using Lightning because Dataset.train_speedup.use_tt is disabled.")
+        return None
+    return devices[0]
+
+
+def _trainer_factory(device, data_cls, speedup):
+    """Resolve the backend before inferring the element order from a GPU cache."""
+    if device is None:
+        return L.Trainer
+    if data_cls is ExtxyzDataModule or not all(
+        speedup.get(key) for key in ("use_tt", "use_cuda_graph", "fused_optimizer")
+    ):
+        print_warning("Using Lightning because AI2Pot lacks required acceleration options.")
+        return L.Trainer
+    try:
+        import ai2pot.trainer as trainer_api
+    except ModuleNotFoundError as exc:
+        if exc.name != "ai2pot.trainer":
+            raise
+        trainer_api = None
+    factory = getattr(getattr(trainer_api, "FastTrainer", None), "with_lightning_io", None)
+    if not callable(factory):
+        print_warning("Using Lightning because AI2Pot lacks FastTrainer.with_lightning_io.")
+        return L.Trainer
+    return factory
+
+
+def _resume_csv(logger):
+    path = os.path.join(logger.log_dir, "metrics.csv")
+    if not os.path.isfile(path):
+        return
+    with open(path, newline="") as file:
+        keys = next(csv.reader(file), None)
+    if keys:
+        with tempfile.TemporaryDirectory(dir=logger.log_dir) as folder:
+            backup = os.path.join(folder, "metrics.csv")
+            os.replace(path, backup)
+            try:
+                logger.experiment.metrics_keys = keys
+            finally:
+                os.replace(backup, path)
+
+
 def run_train(config_path: str) -> None:
     config = _load_config(config_path)
 
@@ -175,10 +278,6 @@ def run_train(config_path: str) -> None:
     torch.set_num_threads(num_threads)
 
     dtype: torch.dtype = _get_dtype(dataset_cfg.get("torch_float_dtype", "float32"))
-
-    # --- Resolve type_map ---
-    trainset_path: str = dataset_cfg["trainset_path"]
-    type_map: List[int] = _resolve_type_map(model_cfg["type_map"], trainset_path)
 
     # --- Detect model type ---
     if "mtp_level" in model_cfg and "num_neurons" in model_cfg:
@@ -217,6 +316,46 @@ def run_train(config_path: str) -> None:
                 f"fit_virial=true but no virial data found in {trainset_path}. "
                 "Set fit_virial=false in your config."
             )
+
+    # Select the same model and data options for both training loops.
+    model_cls = {"mtp": LitLinearMtp, "nnmtp": LitNNMtp, "nep": LitNep}[model_type]
+    speedup = _speedup_kwargs(trainer_cfg, model_cls)
+    data_cls = _datamodule_class(trainer_cfg, dataset_cfg)
+    fast_device = _fast_device(trainer_cfg, dataset_cfg)
+    make_trainer = _trainer_factory(fast_device, data_cls, speedup)
+    auto_fast = make_trainer is not L.Trainer and model_cfg["type_map"] == "auto"
+    type_map = None if auto_fast else _resolve_type_map(model_cfg["type_map"], trainset_path)
+
+    # --- Build DataModule ---
+    datamodule = data_cls(
+        trainset_path=trainset_path,
+        validset_path=dataset_cfg["validset_path"],
+        testset_path=dataset_cfg.get("testset_path"),
+        predict_path=dataset_cfg.get("predict_path"),
+        batch_size=dataset_cfg["batch_size"],
+        rcut=dataset_cfg["rcut"],
+        umax_num_neigh_atoms=model_cfg["umax_num_neigh_atoms"],
+        pbc_xyz=dataset_cfg["pbc_xyz"],
+        sort=dataset_cfg.get("sort", False),
+        torch_float_dtype=dtype,
+        has_virial=fit_virial,
+        # Dataset must map atomic numbers with the model's type ordering;
+        # a custom type_map list is used verbatim (not re-sorted).
+        type_map=type_map,
+    )
+
+    if auto_fast:
+        # Reuse the CUDA cache to infer elements without a second full ASE read.
+        # Infer the train order before loading validation (possibly a subset).
+        valid_path = datamodule.validset_path
+        datamodule.validset_path = None
+        try:
+            with torch.cuda.device(fast_device):
+                datamodule.setup("fit")
+        finally:
+            datamodule.validset_path = valid_path
+        type_map = datamodule.trainset_dataset.type_map
+        datamodule.type_map = type_map
 
     # --- ZBL pair parameters (optional) ---
     # A missing zbl.in is not an error: AI2Pot then keeps its built-in per-pair
@@ -268,52 +407,29 @@ def run_train(config_path: str) -> None:
     )
 
     if model_type == "nnmtp":
-        lit_model = LitNNMtp(
-            **_speedup_kwargs(trainer_cfg, LitNNMtp),
+        model_kwargs = dict(
             mtp_level=model_cfg["mtp_level"],
             num_neurons=model_cfg["num_neurons"],
             rmax=model_cfg["rmax"],
             rmin=model_cfg.get("rmin", 0.0),
-            **common_kwargs,
-        ).to(dtype)
+        )
     elif model_type == "mtp":
-        lit_model = LitLinearMtp(
-            **_speedup_kwargs(trainer_cfg, LitLinearMtp),
+        model_kwargs = dict(
             mtp_level=model_cfg["mtp_level"],
             rmax=model_cfg["rmax"],
             rmin=model_cfg.get("rmin", 0.0),
-            **common_kwargs,
-        ).to(dtype)
+        )
     else:
-        lit_model = LitNep(
-            **_speedup_kwargs(trainer_cfg, LitNep),
+        model_kwargs = dict(
             n_radial_basis=model_cfg["n_radial_basis"],
             n_angular_basis=model_cfg["n_angular_basis"],
             l_max=model_cfg["l_max"],
             num_neurons=model_cfg["num_neurons"],
             rmax_radial=model_cfg["rmax_radial"],
             rmax_angular=model_cfg["rmax_angular"],
-            **common_kwargs,
-        ).to(dtype)
+        )
 
-    # --- Build DataModule ---
-    data_cls = _datamodule_class(trainer_cfg, dataset_cfg)
-    datamodule = data_cls(
-        trainset_path=trainset_path,
-        validset_path=dataset_cfg["validset_path"],
-        testset_path=dataset_cfg.get("testset_path"),
-        predict_path=dataset_cfg.get("predict_path"),
-        batch_size=dataset_cfg["batch_size"],
-        rcut=dataset_cfg["rcut"],
-        umax_num_neigh_atoms=model_cfg["umax_num_neigh_atoms"],
-        pbc_xyz=dataset_cfg["pbc_xyz"],
-        sort=dataset_cfg.get("sort", False),
-        torch_float_dtype=dtype,
-        has_virial=fit_virial,
-        # Dataset must map atomic numbers with the model's type ordering;
-        # a custom type_map list is used verbatim (not re-sorted).
-        type_map=type_map,
-    )
+    lit_model = model_cls(**speedup, **model_kwargs, **common_kwargs).to(dtype)
 
     # --- Detect resume & build logger ---
     save_dir = trainer_cfg.get("save_dir", "./")
@@ -331,14 +447,10 @@ def run_train(config_path: str) -> None:
 
     ckpt_dir = os.path.join(csv_logger.log_dir, "checkpoints")
 
-    # CSVLogger opens metrics.csv in 'w' mode to write the header on first
-    # log, which would overwrite history when resuming into the same version.
-    # Rename the old file so it's preserved, then merge back after training.
-    metrics_path = os.path.join(csv_logger.log_dir, "metrics.csv")
-    metrics_prev = None
-    if is_resume and os.path.isfile(metrics_path):
-        metrics_prev = metrics_path + ".prev"
-        os.rename(metrics_path, metrics_prev)
+    # Lightning removes metrics.csv when initializing its writer. Preserve
+    # the original header so it can append even if validation columns change.
+    if is_resume:
+        _resume_csv(csv_logger)
 
     # --- Build Callbacks ---
     callbacks = []
@@ -370,7 +482,7 @@ def run_train(config_path: str) -> None:
             callbacks.append(EnergyShiftCallback())
 
     # --- Build Trainer ---
-    trainer = L.Trainer(
+    trainer = make_trainer(
         max_epochs=trainer_cfg["max_epochs"],
         accelerator=trainer_cfg.get("accelerator", "auto"),
         devices=trainer_cfg.get("devices", 1),
@@ -383,17 +495,3 @@ def run_train(config_path: str) -> None:
 
     # --- Run ---
     trainer.fit(model=lit_model, datamodule=datamodule, ckpt_path=resume_ckpt)
-
-    # --- Prepend old metrics on resume (CSVLogger overwrites the header) ---
-    if metrics_prev is not None:
-        with open(metrics_prev, 'r') as f:
-            old = f.read()
-        with open(metrics_path, 'r') as f:
-            new = f.read()
-        old_lines = [l for l in old.strip().split('\n') if l]
-        new_lines = [l for l in new.strip().split('\n') if l]
-        # Both have the same header; skip the duplicate from the new file.
-        merged = '\n'.join(old_lines + new_lines[1:]) + '\n'
-        with open(metrics_path, 'w') as f:
-            f.write(merged)
-        os.remove(metrics_prev)

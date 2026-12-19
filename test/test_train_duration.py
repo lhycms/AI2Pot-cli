@@ -65,6 +65,7 @@ def test_render_training_input():
         config = json5.loads(out)
         assert config["Trainer"]["max_epochs"] == 42, f"{name}: wrong max_epochs"
         assert config["Trainer"]["train_speedup"] == {
+            "use_fast_trainer": False,
             "use_tt": True, "use_cuda_graph": True, "use_fused_adamw": True,
         }
         assert config["Dataset"]["train_speedup"] == {"use_tt": True}
