@@ -1,5 +1,6 @@
 """Training module -- reads a JSON/JSONC config and runs NEP, MTP, or NNMTP training."""
 
+import inspect
 import json5
 import os
 import re
@@ -19,6 +20,31 @@ from ai2pot.models.potential_train_utils import EnergyShiftCallback
 
 from ai2pot_cli.menu import print_success, print_warning
 from ai2pot_cli.zbl_in import format_type_map, load_zbl_in
+
+
+class _ResumeAdamWCallback(L.Callback):
+    """Apply the current run's AdamW mode after Lightning restores optimizer state."""
+
+    def on_train_start(self, trainer, pl_module):
+        for optimizer in trainer.optimizers:
+            if not isinstance(optimizer, torch.optim.AdamW):
+                continue
+            # load_state_dict replaces parameter groups, but the constructor
+            # defaults still reflect this run's AI2Pot configuration.
+            fused = optimizer.defaults.get("fused")
+            for group in optimizer.param_groups:
+                group["fused"] = fused
+                for param in group["params"]:
+                    state = optimizer.state.get(param)
+                    if not state or "step" not in state:
+                        continue
+                    # Match AdamW's placement of the scalar step counter.
+                    step = state["step"]
+                    if fused or group.get("capturable"):
+                        state["step"] = step.to(device=param.device, dtype=torch.float32)
+                    else:
+                        state["step"] = step.cpu()
+
 
 # When extend_training is enabled, replace the CosineAnnealingLR with a fresh
 # one whose T_max = remaining_steps:
@@ -82,6 +108,56 @@ def _load_config(path: str) -> Dict[str, Any]:
     """Load a JSON/JSONC config file (supports // and /* */ comments)."""
     with open(path, "r") as f:
         return json5.load(f)
+
+
+def _speedup_kwargs(trainer_cfg: Dict[str, Any], model_cls: type) -> Dict[str, bool]:
+    """Translate GPU options to the installed AI2Pot Lightning API."""
+    if trainer_cfg.get("accelerator") != "gpu" or "train_speedup" not in trainer_cfg:
+        return {}
+
+    options = trainer_cfg["train_speedup"]
+    if not isinstance(options, dict):
+        raise ValueError("Trainer.train_speedup must be an object")
+    parameters = inspect.signature(model_cls.__init__).parameters
+    kwargs = {}
+    for key in ("use_tt", "use_cuda_graph", "use_fused_adamw"):
+        enabled = options.get(key, True)
+        if not isinstance(enabled, bool):
+            raise ValueError(f"Trainer.train_speedup.{key} must be a boolean")
+        arg = "fused_optimizer" if key == "use_fused_adamw" else key
+        if arg in parameters:
+            kwargs[arg] = enabled
+        elif enabled:
+            print_warning(f"Installed AI2Pot does not support {key}; skipping it.")
+
+    if kwargs.get("use_cuda_graph"):
+        devices = trainer_cfg.get("devices", 1)
+        single = (len(devices) == 1 if isinstance(devices, list)
+                  else str(devices) == "1")
+        if not kwargs.get("use_tt") or not single:
+            print_warning("Disabling use_cuda_graph: requires use_tt and one explicit GPU.")
+            kwargs["use_cuda_graph"] = False
+    return kwargs
+
+
+def _datamodule_class(trainer_cfg: Dict[str, Any], dataset_cfg: Dict[str, Any]) -> type:
+    """Select GPU data caching independently of the model's TT loss."""
+    if trainer_cfg.get("accelerator") != "gpu":
+        return ExtxyzDataModule
+    options = dataset_cfg.get("train_speedup", {})
+    if not isinstance(options, dict):
+        raise ValueError("Dataset.train_speedup must be an object")
+    use_tt = options.get("use_tt", False)
+    if not isinstance(use_tt, bool):
+        raise ValueError("Dataset.train_speedup.use_tt must be a boolean")
+    if not use_tt:
+        return ExtxyzDataModule
+
+    from ai2pot import data
+    if not hasattr(data, "ExtxyzUsettDataModule"):
+        print_warning("Installed AI2Pot lacks ExtxyzUsettDataModule; using ExtxyzDataModule.")
+        return ExtxyzDataModule
+    return data.ExtxyzUsettDataModule
 
 
 def run_train(config_path: str) -> None:
@@ -193,6 +269,7 @@ def run_train(config_path: str) -> None:
 
     if model_type == "nnmtp":
         lit_model = LitNNMtp(
+            **_speedup_kwargs(trainer_cfg, LitNNMtp),
             mtp_level=model_cfg["mtp_level"],
             num_neurons=model_cfg["num_neurons"],
             rmax=model_cfg["rmax"],
@@ -201,6 +278,7 @@ def run_train(config_path: str) -> None:
         ).to(dtype)
     elif model_type == "mtp":
         lit_model = LitLinearMtp(
+            **_speedup_kwargs(trainer_cfg, LitLinearMtp),
             mtp_level=model_cfg["mtp_level"],
             rmax=model_cfg["rmax"],
             rmin=model_cfg.get("rmin", 0.0),
@@ -208,6 +286,7 @@ def run_train(config_path: str) -> None:
         ).to(dtype)
     else:
         lit_model = LitNep(
+            **_speedup_kwargs(trainer_cfg, LitNep),
             n_radial_basis=model_cfg["n_radial_basis"],
             n_angular_basis=model_cfg["n_angular_basis"],
             l_max=model_cfg["l_max"],
@@ -218,7 +297,8 @@ def run_train(config_path: str) -> None:
         ).to(dtype)
 
     # --- Build DataModule ---
-    datamodule = ExtxyzDataModule(
+    data_cls = _datamodule_class(trainer_cfg, dataset_cfg)
+    datamodule = data_cls(
         trainset_path=trainset_path,
         validset_path=dataset_cfg["validset_path"],
         testset_path=dataset_cfg.get("testset_path"),
@@ -276,7 +356,9 @@ def run_train(config_path: str) -> None:
     if lr_restart is not None:
         callbacks.append(_ExtendTrainingCallback(lr_restart))
 
-    if not is_resume:
+    if is_resume:
+        callbacks.append(_ResumeAdamWCallback())
+    else:
         if trainer_cfg.get("enable_descriptor_norm", True):
             if model_type == "nnmtp":
                 callbacks.append(NNMtpDescriptorNormCallback())

@@ -64,6 +64,10 @@ def test_render_training_input():
         out = render_training_input(_template_text(name), 42, "./data/custom.xyz", 8)
         config = json5.loads(out)
         assert config["Trainer"]["max_epochs"] == 42, f"{name}: wrong max_epochs"
+        assert config["Trainer"]["train_speedup"] == {
+            "use_tt": True, "use_cuda_graph": True, "use_fused_adamw": True,
+        }
+        assert config["Dataset"]["train_speedup"] == {"use_tt": True}
         assert config["Dataset"]["trainset_path"] == "./data/custom.xyz", \
             f"{name}: wrong trainset_path"
         assert config["Dataset"]["batch_size"] == 8, f"{name}: wrong batch_size"

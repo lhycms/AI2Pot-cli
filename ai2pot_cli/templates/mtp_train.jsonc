@@ -10,6 +10,13 @@
         // Training device: "gpu" or "cpu".
         "accelerator": "gpu",
 
+        // GPU only. CUDA Graph requires TT and a single CUDA device.
+        "train_speedup": {
+            "use_tt": true,
+            "use_cuda_graph": true,
+            "use_fused_adamw": true
+        },
+
         // Whether to normalize MTP descriptors before training.
         "enable_descriptor_norm": true,
 
@@ -138,6 +145,13 @@
         // ==========================================================
         //  Essential parameters
         // ==========================================================
+
+        // GPU only. Independent of Trainer.train_speedup.use_tt.
+        "train_speedup": {
+            // ExtxyzUsettDataModule caches the full dataset and neighbor lists
+            // on each GPU. Set to false if GPU memory is insufficient.
+            "use_tt": true
+        },
 
         // Path to training dataset in extxyz format.
         "trainset_path": "./train.xyz",

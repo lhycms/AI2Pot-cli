@@ -95,6 +95,20 @@ $ ai2pot-cli train --input xxx_train.jsonc
 
 where `xxx_train.jsonc` is the training configuration file generated manually or through the interactive input-generation workflow.
 
+For `Trainer.accelerator = "gpu"`, the training templates enable all three
+`Trainer.train_speedup` options by default. `use_tt` selects the CUDA training
+loss and requires the model's TT library. `use_cuda_graph` requires TT and
+one explicitly selected GPU (for example, `devices: 1`). `use_fused_adamw`
+enables AI2Pot's `fused_optimizer` independently. The CLI warns and skips
+options missing from the installed AI2Pot model API. CPU training ignores
+the block. Configurations without the block retain AI2Pot's defaults.
+
+The templates also enable `Dataset.train_speedup.use_tt` independently of
+the model loss. With `accelerator: "gpu"`, this selects `ExtxyzUsettDataModule`
+to cache the full dataset and neighbor lists on each GPU. Set it to `false`
+when memory is limited. CPU runs and configs without this option use
+`ExtxyzDataModule`.
+
 ## License
 
 AI2Pot-cli is released under the GNU General Public License v3.0.
