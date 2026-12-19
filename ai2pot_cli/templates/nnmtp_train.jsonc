@@ -15,7 +15,7 @@
             // Accelerate training with one GPU, all three switches below
             // and Dataset.train_speedup.use_tt=true. Otherwise use Lightning.
             // Both paths share validation, logs and checkpoints.
-            "use_fast_trainer": false,
+            "use_fast_trainer": true,
             "use_tt": true,
             "use_cuda_graph": true,
             "use_fused_adamw": true
